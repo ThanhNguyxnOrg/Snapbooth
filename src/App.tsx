@@ -1,6 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties, ReactNode, RefObject } from "react";
-import gifWorkerUrl from "gif.js/dist/gif.worker.js?url";
 import {
   Aperture,
   Camera,
@@ -26,13 +25,24 @@ import {
   Menu,
   Grid
 } from "lucide-react";
-import { saveRoll, getAllRolls, deleteRoll, pruneRolls, MAX_ROLLS } from "./galleryDb";
-import type { SavedRoll } from "./galleryDb";
+import { saveRoll, pruneRolls } from "./galleryDb";
 import { CAPTION_GROUPS, CAPTION_PRESETS, FILTERS, FILTER_GROUPS, FRAMES, LAYOUTS, LAYOUT_ORDER, REPO_URL, STICKER_TEMPLATES, emptyPhotos, getFilter, getFrame } from "./presets";
 import type { CameraFacing, FilterId, FilterSpec, FrameId, LayoutId, PhotoSlot, StickerInstance } from "./presets";
-import { captureSourceToDataUrl, createDemoPhoto, downscaleForGif, canvasToBlob, getFontFamilyCSS, getViewfinderAspect, getViewfinderMaxWidth, loadImage, readFileAsDataUrl, renderPoseFrameCanvas, renderStripCanvas } from "./render";
-import { downloadBlob, nowStamp, persistSession, uploadTemporary, wait } from "./utils";
+import { captureSourceToDataUrl, createDemoPhoto, getFontFamilyCSS, getViewfinderAspect, getViewfinderMaxWidth, loadImage, readFileAsDataUrl, renderStripCanvas } from "./render";
+import { nowStamp, persistSession, wait } from "./utils";
 import { sounds } from "./sound";
+import {
+  copyStripPngToClipboard,
+  createTemporaryQrShare,
+  exportAnimatedStripGif,
+  exportPoseBoomerangGif,
+  exportSocialPoster,
+  exportStripImage
+} from "./exporters";
+import type { ExportImageFormat } from "./exporters";
+import { ConfirmDialog } from "./components/ConfirmDialog";
+import { GalleryView } from "./components/GalleryView";
+import { StaticPage } from "./components/StaticPage";
 
 type Theme = "light" | "dark";
 type View = "intro" | "studio" | "develop" | "faq" | "privacy" | "contact" | "gallery";
@@ -1065,7 +1075,7 @@ function Studio(props: StudioProps) {
               <Button variant={props.showGrid ? "primary" : "secondary"} icon={<Grid size={15} />} onClick={() => props.onShowGrid(!props.showGrid)}>
                 {props.showGrid ? "Grid On" : "Grid Off"}
               </Button>
-              <Button variant="secondary" icon={<Sparkles size={15} />} onClick={props.onDemoRoll} style={{ gridColumn: "span 2" }}>
+              <Button variant="secondary" icon={<Aperture size={15} />} onClick={props.onDemoRoll} style={{ gridColumn: "span 2" }}>
                 Demo roll
               </Button>
             </div>
@@ -1382,10 +1392,12 @@ function Develop({
   vignette: number;
   grain: number;
 }) {
-  const [busy, setBusy] = useState<null | "png" | "gif" | "boomerang" | "qr">(null);
+  const [busy, setBusy] = useState<null | "png" | "copy" | "gif" | "boomerang" | "qr">(null);
   const [gifProgress, setGifProgress] = useState(0);
   const [share, setShare] = useState<{ qr?: string; link?: string; error?: string }>({});
   const [shareOpen, setShareOpen] = useState(false);
+  const [qrConfirmOpen, setQrConfirmOpen] = useState(false);
+  const [copiedImage, setCopiedImage] = useState(false);
 
   const [stickers, setStickers] = useState<StickerInstance[]>([]);
   const [selectedStickerId, setSelectedStickerId] = useState<string | null>(null);
@@ -1505,12 +1517,25 @@ function Develop({
     };
   }, [renderOptions, layout, frame, filter, photos, caption, note, textScale, timestamp, stickers]);
 
-  async function exportPng() {
+  async function exportImage(format: ExportImageFormat = "png") {
     setBusy("png");
     try {
-      const canvas = await renderStripCanvas(renderOptions);
-      const blob = await canvasToBlob(canvas, "image/png");
-      downloadBlob(blob, filename);
+      await exportStripImage(renderOptions, filename, format);
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function copyImage() {
+    setBusy("copy");
+    try {
+      const ok = await copyStripPngToClipboard(renderOptions);
+      if (ok) {
+        setCopiedImage(true);
+        window.setTimeout(() => setCopiedImage(false), 1800);
+      }
+    } catch (error) {
+      console.error(error);
     } finally {
       setBusy(null);
     }
@@ -1520,173 +1545,34 @@ function Develop({
     setBusy("gif");
     setGifProgress(0);
     try {
-      // Lazy-load the encoder so the ~50KB gif.js + qrcode libs stay out of
-      // the initial bundle.
-      const { default: GIF } = await import("gif.js");
-      const fullCanvas = await renderStripCanvas(renderOptions);
-      // GIF is a 256-color sharing format: cap frame width so the encoder
-      // does not hold hundreds of MB of full-resolution ImageData.
-      const canvas = downscaleForGif(fullCanvas);
-      const gif = new GIF({
-        workers: 2,
-        quality: 10,
-        width: canvas.width,
-        height: canvas.height,
-        workerScript: gifWorkerUrl
-      });
-      const frames = 18;
-
-      // One reusable canvas: addFrame({ copy: true }) snapshots the pixels
-      // immediately, so 18 separate canvases are never needed.
-      const temp = document.createElement("canvas");
-      temp.width = canvas.width;
-      temp.height = canvas.height;
-      const ctx = temp.getContext("2d");
-
-      for (let index = 0; index < frames; index += 1) {
-        if (!ctx) continue;
-        const phase = Math.sin((index / (frames - 1)) * Math.PI);
-        const scale = 1 + phase * 0.035;
-        const width = canvas.width * scale;
-        const height = canvas.height * scale;
-        ctx.fillStyle = getFrame(frame).paper;
-        ctx.fillRect(0, 0, temp.width, temp.height);
-        ctx.drawImage(canvas, (canvas.width - width) / 2, (canvas.height - height) / 2, width, height);
-        gif.addFrame(temp, { delay: 90, copy: true });
-      }
-
-      gif.on("progress", (progress) => setGifProgress(progress));
-      gif.on("finished", (blob) => {
-        downloadBlob(blob, filename.replace(".png", ".gif"));
-        setBusy(null);
-        setGifProgress(1);
-      });
-      gif.render();
+      await exportAnimatedStripGif(renderOptions, filename, (p) => setGifProgress(p));
+      setGifProgress(1);
     } catch (error) {
       console.error(error);
-      setBusy(null);
       setGifProgress(0);
+    } finally {
+      setBusy(null);
     }
   }
 
   async function exportBoomerangGif() {
     setBusy("boomerang");
     setGifProgress(0);
-
     try {
-      const { default: GIF } = await import("gif.js");
-      const images = await Promise.all(photos.map(loadImage));
-      const keyedImages = images.map((image, index) => ({ image, index }));
-      const sequence = keyedImages.length > 1 ? [...keyedImages, ...keyedImages.slice(1, -1).reverse()] : keyedImages;
-      const renderPose = (image: HTMLImageElement, index: number) =>
-        downscaleForGif(
-          renderPoseFrameCanvas({
-            layout,
-            frame,
-            image,
-            caption,
-            note,
-            textScale,
-            timestamp,
-            index: index + 1,
-            total: images.length,
-            captionFont,
-            vignette,
-            grain
-          })
-        );
-      const first = renderPose(sequence[0].image, sequence[0].index);
-      const gif = new GIF({
-        workers: 2,
-        quality: 10,
-        width: first.width,
-        height: first.height,
-        workerScript: gifWorkerUrl
-      });
-
-      sequence.forEach(({ image, index }) => {
-        gif.addFrame(renderPose(image, index), { delay: index === 0 ? 320 : 170, copy: true });
-      });
-
-      gif.on("progress", (progress) => setGifProgress(progress));
-      gif.on("finished", (blob) => {
-        downloadBlob(blob, filename.replace(".png", "_boomerang.gif"));
-        setBusy(null);
-        setGifProgress(1);
-      });
-      gif.render();
+      await exportPoseBoomerangGif(renderOptions, filename, (p) => setGifProgress(p));
+      setGifProgress(1);
     } catch (error) {
       console.error(error);
-      setBusy(null);
       setGifProgress(0);
+    } finally {
+      setBusy(null);
     }
   }
 
   async function exportSocial(ratio: "story" | "post") {
     setBusy("png");
     try {
-      const stripCanvas = await renderStripCanvas(renderOptions);
-      const targetWidth = 1080;
-      const targetHeight = ratio === "story" ? 1920 : 1350;
-      
-      const canvas = document.createElement("canvas");
-      canvas.width = targetWidth;
-      canvas.height = targetHeight;
-      const ctx = canvas.getContext("2d");
-      if (!ctx) return;
-      
-      const frameSpec = getFrame(frame);
-      
-      const gradient = ctx.createLinearGradient(0, 0, targetWidth, targetHeight);
-      gradient.addColorStop(0, frameSpec.paper);
-      gradient.addColorStop(0.5, frameSpec.paper);
-      gradient.addColorStop(1, ratio === "story" ? frameSpec.accent : frameSpec.paper);
-      ctx.fillStyle = gradient;
-      ctx.fillRect(0, 0, targetWidth, targetHeight);
-      
-      ctx.fillStyle = "rgba(20,20,20,0.03)";
-      for (let dot = 0; dot < 300; dot += 1) {
-        const x = (dot * 47) % targetWidth;
-        const y = (dot * 71) % targetHeight;
-        ctx.fillRect(x, y, 3, 3);
-      }
-      
-      const padY = ratio === "story" ? targetHeight * 0.12 : targetHeight * 0.1;
-      const maxStripHeight = targetHeight - padY * 2;
-      
-      const scale = maxStripHeight / stripCanvas.height;
-      const stripW = stripCanvas.width * scale;
-      const stripH = stripCanvas.height * scale;
-      
-      const stripX = (targetWidth - stripW) / 2;
-      const stripY = (targetHeight - stripH) / 2;
-      
-      ctx.shadowColor = "rgba(0, 0, 0, 0.15)";
-      ctx.shadowBlur = 24;
-      ctx.shadowOffsetX = 0;
-      ctx.shadowOffsetY = 12;
-      
-      ctx.drawImage(stripCanvas, stripX, stripY, stripW, stripH);
-      
-      ctx.shadowColor = "transparent";
-      ctx.shadowBlur = 0;
-      ctx.shadowOffsetX = 0;
-      ctx.shadowOffsetY = 0;
-      
-      if (ratio === "story") {
-        ctx.fillStyle = frameSpec.ink;
-        ctx.textAlign = "center";
-        ctx.font = "bold 24px JetBrains Mono, monospace";
-        ctx.fillText("SNAPBOOTH / BROWSER DARKROOM", targetWidth / 2, targetHeight - 80);
-      } else {
-        ctx.fillStyle = frameSpec.ink;
-        ctx.textAlign = "center";
-        ctx.font = "bold 20px JetBrains Mono, monospace";
-        ctx.fillText("SNAPBOOTH", targetWidth / 2, targetHeight - 50);
-      }
-      
-      const blob = await canvasToBlob(canvas, "image/png");
-      downloadBlob(blob, filename.replace(".png", `_${ratio}.png`));
+      await exportSocialPoster(renderOptions, filename, ratio);
     } catch (error) {
       console.error(error);
     } finally {
@@ -1694,29 +1580,15 @@ function Develop({
     }
   }
 
-  async function createShareQr() {
-    if (!window.confirm(
-      "Upload the finished PNG to tmpfiles.org? Anyone with the link or QR code can download it for about 60 minutes."
-    )) return;
-
+  async function runShareQrUpload() {
+    setQrConfirmOpen(false);
     setShareOpen(true);
     setShare({});
     setBusy("qr");
 
     try {
-      const canvas = await renderStripCanvas(renderOptions);
-      const blob = await canvasToBlob(canvas, "image/png");
-      const link = await uploadTemporary(blob, filename);
-      const { default: QRCode } = await import("qrcode");
-      const qr = await QRCode.toDataURL(link, {
-        margin: 1,
-        width: 260,
-        color: {
-          dark: "#141414",
-          light: "#FFFFFF"
-        }
-      });
-      setShare({ qr, link });
+      const result = await createTemporaryQrShare(renderOptions, filename);
+      setShare(result);
     } catch (error) {
       const message = error instanceof Error ? error.message : "Could not create a temporary share link.";
       setShare({ error: message });
@@ -1781,9 +1653,20 @@ function Develop({
         <aside className="export-panel">
           <RailSection title="Export">
             <div className="button-stack">
-              <Button icon={<Download size={15} />} onClick={() => void exportPng()} disabled={busy !== null}>
-                {busy === "png" ? "Rendering" : "Export image"}
+              <Button icon={<Download size={15} />} onClick={() => void exportImage("png")} disabled={busy !== null}>
+                {busy === "png" ? "Rendering" : "Export PNG"}
               </Button>
+              <div className="format-row">
+                <Button variant="secondary" icon={copiedImage ? <Check size={14} /> : <Copy size={14} />} onClick={() => void copyImage()} disabled={busy !== null}>
+                  {copiedImage ? "Copied" : "Copy"}
+                </Button>
+                <Button variant="secondary" onClick={() => void exportImage("jpeg")} disabled={busy !== null}>
+                  JPG
+                </Button>
+                <Button variant="secondary" onClick={() => void exportImage("webp")} disabled={busy !== null}>
+                  WebP
+                </Button>
+              </div>
               <Button variant="secondary" icon={<Download size={15} />} onClick={() => void exportGif()} disabled={busy !== null}>
                 {busy === "gif" ? `GIF ${Math.round(gifProgress * 100)}%` : "Export GIF"}
               </Button>
@@ -1796,11 +1679,20 @@ function Develop({
               <Button variant="secondary" icon={<Download size={15} />} onClick={() => void exportSocial("post")} disabled={busy !== null}>
                 {busy === "png" ? "Rendering" : "Social Post (4:5)"}
               </Button>
-              <Button variant="secondary" icon={<QrCode size={15} />} onClick={() => void createShareQr()} disabled={busy !== null}>
+              <Button variant="secondary" icon={<QrCode size={15} />} onClick={() => setQrConfirmOpen(true)} disabled={busy !== null}>
                 {busy === "qr" ? "Uploading" : "Share QR"}
               </Button>
             </div>
           </RailSection>
+
+          <ConfirmDialog
+            open={qrConfirmOpen}
+            title="Upload PNG for temporary QR?"
+            message="Upload the finished PNG to tmpfiles.org? Anyone with the link or QR code can download it for about 60 minutes."
+            confirmLabel="Upload & create QR"
+            onConfirm={() => void runShareQrUpload()}
+            onCancel={() => setQrConfirmOpen(false)}
+          />
 
           <RailSection title="Stickers" defaultOpen={true}>
             <div className="field">
@@ -1809,6 +1701,7 @@ function Develop({
                 {STICKER_TEMPLATES.map((tpl) => (
                   <button
                     key={tpl.id}
+                    type="button"
                     onClick={() => addSvgSticker(tpl.id)}
                     style={{
                       height: "44px",
@@ -1831,17 +1724,19 @@ function Develop({
             </div>
 
             <div className="field">
-              <span className="field-head">Add Custom Text</span>
-              <div style={{ display: "flex", gap: "8px", marginBottom: "12px" }}>
+              <label htmlFor="custom-sticker-text" className="field-head">Add Custom Text</label>
+              <div className="custom-text-row">
                 <input
+                  id="custom-sticker-text"
                   type="text"
                   placeholder="Type text..."
                   value={customText}
                   onChange={(e) => setCustomText(e.target.value)}
                   onKeyDown={(e) => {
-                    if (e.key === "Enter") addTextSticker();
+                    if (e.key === "Enter" && !e.nativeEvent.isComposing && e.keyCode !== 229) {
+                      addTextSticker();
+                    }
                   }}
-                  style={{ flex: 1, minWidth: 0 }}
                 />
                 <Button variant="secondary" onClick={addTextSticker}>Add</Button>
               </div>
@@ -2225,8 +2120,14 @@ function ShareDialog({
   }
 
   return (
-    <div className="modal-backdrop" onClick={onClose}>
-      <section className="share-dialog" onClick={(event) => event.stopPropagation()} aria-label="Share QR">
+    <div className="modal-backdrop">
+      <button
+        type="button"
+        className="modal-scrim"
+        aria-label="Close share dialog"
+        onClick={onClose}
+      />
+      <section className="share-dialog" aria-label="Share QR">
         <div className="dialog-head">
           <span>Share roll</span>
           <button onClick={onClose} aria-label="Close">
@@ -2434,372 +2335,5 @@ function LayoutDiagram({ id }: { id: LayoutId }) {
         <i key={index} />
       ))}
     </span>
-  );
-}
-
-function StaticPage({ kind }: { kind: "faq" | "privacy" | "contact" }) {
-  if (kind === "privacy") {
-    return (
-      <article className="editorial-page">
-        <p className="eyebrow">Privacy</p>
-        <h1>Your photos stay on this device unless you share them.</h1>
-        <p>
-          Snapbooth processes camera captures, imported photos, filters, and exports in your browser.
-          The current roll is kept in this tab’s session storage so it can be restored after a reload.
-        </p>
-        <p>
-          Developing a roll automatically saves its source photos and the finished PNG in this browser’s
-          Gallery (IndexedDB). The Gallery keeps the latest {MAX_ROLLS} rolls, removing the oldest as new
-          ones are saved. Delete a roll in Gallery, or clear this site’s data in your browser settings to
-          remove all locally stored rolls.
-        </p>
-        <p>
-          Share QR asks before uploading the finished PNG to tmpfiles.org. Anyone with the link or QR code
-          can download it for about 60 minutes. Cancel to skip the upload.
-        </p>
-        <p>
-          Camera access is requested by the browser and can be revoked in browser settings. Uploaded files are read
-          locally through the File API.
-        </p>
-      </article>
-    );
-  }
-
-  if (kind === "contact") {
-    return (
-      <article className="editorial-page">
-        <p className="eyebrow">Contact</p>
-        <h1>Write or report.</h1>
-        <div className="contact-grid">
-          <a href="mailto:274720769+RealThanhNguyxn@users.noreply.github.com">
-            <span>Write</span>
-            <strong>Send a note</strong>
-            <small>Use email for product questions or ownership updates.</small>
-          </a>
-          <a href={`${REPO_URL}/issues`} target="_blank" rel="noreferrer">
-            <span>Report</span>
-            <strong>Open an issue</strong>
-            <small>Use GitHub Issues for bugs once the repo exists.</small>
-          </a>
-        </div>
-      </article>
-    );
-  }
-
-  return (
-    <article className="editorial-page">
-      <p className="eyebrow">FAQ</p>
-      <h1>Small answers for a fast booth.</h1>
-      {[
-        ["Is this free?", "Yes. The app is client-side and has no account wall."],
-        ["Where do my photos go?", "They stay in your browser unless you choose the temporary QR share flow."],
-        ["Can I use a phone?", "Yes. The layout, controls, and shutter bar are designed for mobile capture."],
-        ["Why did the camera fail?", "Browsers require camera permission and usually HTTPS, except localhost during development."],
-        ["Can I upload instead?", "Yes. Upload one or more images and Snapbooth fills the remaining frames."]
-      ].map(([question, answer], index) => (
-        <details key={question}>
-          <summary>
-            <span>{String(index + 1).padStart(2, "0")}</span>
-            {question}
-          </summary>
-          <p>{answer}</p>
-        </details>
-      ))}
-    </article>
-  );
-}
-
-
-
-
-function GalleryView({
-  onBack,
-  onStartNew
-}: {
-  onBack: () => void;
-  onStartNew: () => void;
-}) {
-  const [rolls, setRolls] = useState<SavedRoll[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [selectedRoll, setSelectedRoll] = useState<SavedRoll | null>(null);
-
-  const loadGallery = useCallback(async () => {
-    try {
-      const data = await getAllRolls();
-      setRolls(data);
-    } catch (err) {
-      console.error(err);
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    void loadGallery();
-  }, [loadGallery]);
-
-  const handleDelete = async (id: string, e?: React.MouseEvent) => {
-    if (e) e.stopPropagation();
-    if (!window.confirm("Are you sure you want to delete this developed roll from your gallery?")) return;
-    try {
-      await deleteRoll(id);
-      if (selectedRoll?.id === id) {
-        setSelectedRoll(null);
-      }
-      void loadGallery();
-    } catch (err) {
-      console.error(err);
-    }
-  };
-
-  const handleDownload = (roll: SavedRoll, e?: React.MouseEvent) => {
-    if (e) e.stopPropagation();
-    const anchor = document.createElement("a");
-    anchor.href = roll.image;
-    anchor.download = `snapbooth_${roll.layout.toLowerCase()}_${roll.frame.toLowerCase()}_${roll.id.replace(/[: -]/g, "_")}.png`;
-    anchor.click();
-  };
-
-  return (
-    <section className="editorial-page" style={{ position: "relative" }}>
-      <div className="page-bar">
-        <Button variant="ghost" onClick={onBack}>
-          Back to studio
-        </Button>
-        <span>Your Developed Photo Gallery</span>
-      </div>
-
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "32px", flexWrap: "wrap", gap: "16px" }}>
-        <div>
-          <h1 style={{ margin: 0, fontSize: "48px" }}>Gallery</h1>
-          <p className="eyebrow" style={{ marginTop: "8px" }}>History of developed strips</p>
-        </div>
-        <Button variant="secondary" icon={<RotateCcw size={15} />} onClick={onStartNew}>
-          New Session
-        </Button>
-      </div>
-
-      {loading ? (
-        <div style={{ display: "flex", justifyContent: "center", padding: "64px 0", fontFamily: "var(--font-mono)", fontSize: "14px" }}>
-          Loading your developed rolls...
-        </div>
-      ) : rolls.length === 0 ? (
-        <div style={{
-          display: "flex",
-          flexDirection: "column",
-          alignItems: "center",
-          justifyContent: "center",
-          padding: "96px 24px",
-          border: "2px dashed var(--rule)",
-          borderRadius: "8px",
-          textAlign: "center"
-        }}>
-          <History size={48} style={{ color: "var(--ink-secondary)", marginBottom: "20px" }} />
-          <h2 style={{ fontFamily: "var(--font-serif)", fontSize: "28px", margin: "0 0 10px", fontWeight: "500" }}>Your darkroom is empty</h2>
-          <p style={{ color: "var(--ink-secondary)", maxWidth: "420px", margin: "0 0 24px" }}>
-            Strips you develop and customize in the print room will be saved here automatically.
-          </p>
-          <Button onClick={onBack}>Capture some poses</Button>
-        </div>
-      ) : (
-        <div style={{
-          display: "grid",
-          gridTemplateColumns: "repeat(auto-fill, minmax(220px, 1fr))",
-          gap: "32px"
-        }}>
-          {rolls.map((roll) => (
-            <div
-              key={roll.id}
-              onClick={() => setSelectedRoll(roll)}
-              style={{
-                background: "var(--bg-elevated)",
-                border: "1px solid var(--rule)",
-                borderRadius: "16px",
-                overflow: "hidden",
-                cursor: "pointer",
-                transition: "all 0.2s ease",
-                display: "flex",
-                flexDirection: "column"
-              }}
-              className="gallery-card"
-              onMouseMove={handleMouseMove3D}
-              onMouseLeave={handleMouseLeave3D}
-            >
-              <div style={{
-                position: "relative",
-                aspectRatio: "2 / 3",
-                background: "rgba(0,0,0,0.05)",
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-                overflow: "hidden",
-                padding: "16px"
-              }}>
-                <img
-                  src={roll.image}
-                  alt={roll.caption}
-                  style={{
-                    maxHeight: "100%",
-                    maxWidth: "100%",
-                    objectFit: "contain",
-                    boxShadow: "0 4px 12px rgba(0,0,0,0.12)"
-                  }}
-                />
-              </div>
-              <div style={{ padding: "14px", display: "flex", flexDirection: "column", gap: "6px", flex: 1 }}>
-                <span style={{
-                  fontFamily: "var(--font-mono)",
-                  fontSize: "10px",
-                  color: "var(--ink-secondary)",
-                  textTransform: "uppercase"
-                }}>{roll.timestamp}</span>
-                <strong style={{
-                  fontFamily: "var(--font-serif)",
-                  fontSize: "16px",
-                  overflow: "hidden",
-                  textOverflow: "ellipsis",
-                  whiteSpace: "nowrap",
-                  fontWeight: "600"
-                }}>{roll.caption || "Untitled"}</strong>
-                
-                <div style={{ display: "flex", gap: "8px", marginTop: "auto", paddingTop: "8px", borderTop: "1px solid var(--rule)" }}>
-                  <button
-                    onClick={(e) => handleDownload(roll, e)}
-                    style={{
-                      flex: 1,
-                      height: "30px",
-                      display: "flex",
-                      alignItems: "center",
-                      justifyContent: "center",
-                      gap: "6px",
-                      fontSize: "11px",
-                      fontFamily: "var(--font-mono)",
-                      textTransform: "uppercase",
-                      border: "1px solid var(--rule)",
-                      borderRadius: "4px",
-                      background: "transparent",
-                      color: "var(--ink-primary)"
-                    }}
-                  >
-                    <Download size={12} /> DL
-                  </button>
-                  <button
-                    onClick={(e) => handleDelete(roll.id, e)}
-                    style={{
-                      width: "30px",
-                      height: "30px",
-                      display: "flex",
-                      alignItems: "center",
-                      justifyContent: "center",
-                      border: "1px solid var(--rule)",
-                      borderRadius: "4px",
-                      background: "transparent",
-                      color: "#ff4d4d"
-                    }}
-                  >
-                    <Trash2 size={12} />
-                  </button>
-                </div>
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
-
-      {selectedRoll && (
-        <div
-          className="modal-backdrop"
-          onClick={() => setSelectedRoll(null)}
-          style={{
-            position: "fixed",
-            inset: 0,
-            background: "rgba(0,0,0,0.65)",
-            zIndex: 100,
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            padding: "24px"
-          }}
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            style={{
-              background: "var(--bg-elevated)",
-              border: "1px solid var(--rule)",
-              borderRadius: "8px",
-              padding: "24px",
-              maxWidth: "600px",
-              width: "100%",
-              maxHeight: "90vh",
-              display: "grid",
-              gridTemplateColumns: "minmax(0, 1fr) 240px",
-              gap: "24px",
-              overflow: "auto",
-              boxShadow: "0 10px 30px rgba(0,0,0,0.3)"
-            }}
-          >
-            <div style={{ display: "flex", justifyContent: "center", alignItems: "center", background: "rgba(0,0,0,0.03)", padding: "16px", borderRadius: "6px" }}>
-              <img
-                src={selectedRoll.image}
-                alt={selectedRoll.caption}
-                style={{ maxHeight: "65vh", maxWidth: "100%", objectFit: "contain", boxShadow: "0 4px 12px rgba(0,0,0,0.15)" }}
-              />
-            </div>
-            
-            <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "start" }}>
-                <div>
-                  <h3 style={{ margin: "0 0 4px 0", fontFamily: "var(--font-serif)", fontSize: "24px", fontWeight: "600" }}>
-                    {selectedRoll.caption || "Untitled"}
-                  </h3>
-                  <span style={{ fontFamily: "var(--font-mono)", fontSize: "11px", color: "var(--ink-secondary)" }}>
-                    {selectedRoll.timestamp}
-                  </span>
-                </div>
-                <button
-                  onClick={() => setSelectedRoll(null)}
-                  style={{
-                    background: "transparent",
-                    border: "none",
-                    cursor: "pointer",
-                    padding: "4px",
-                    color: "var(--ink-secondary)"
-                  }}
-                >
-                  <X size={20} />
-                </button>
-              </div>
-
-              <div style={{ borderTop: "1px solid var(--rule)", paddingTop: "16px", display: "grid", gap: "10px" }}>
-                <span className="eyebrow" style={{ fontSize: "10px" }}>Specifications</span>
-                <dl style={{ margin: 0, display: "grid", gap: "8px", fontSize: "12px", fontFamily: "var(--font-mono)" }}>
-                  <div style={{ display: "flex", justifyContent: "space-between" }}>
-                    <dt style={{ color: "var(--ink-secondary)" }}>Layout</dt>
-                    <dd style={{ margin: 0, fontWeight: "bold" }}>{selectedRoll.layout}</dd>
-                  </div>
-                  <div style={{ display: "flex", justifyContent: "space-between" }}>
-                    <dt style={{ color: "var(--ink-secondary)" }}>Frame</dt>
-                    <dd style={{ margin: 0, fontWeight: "bold" }}>{selectedRoll.frame}</dd>
-                  </div>
-                  <div style={{ display: "flex", justifyContent: "space-between" }}>
-                    <dt style={{ color: "var(--ink-secondary)" }}>Filter</dt>
-                    <dd style={{ margin: 0, fontWeight: "bold" }}>{selectedRoll.filter}</dd>
-                  </div>
-                </dl>
-              </div>
-
-              <div style={{ marginTop: "auto", display: "grid", gap: "8px" }}>
-                <Button icon={<Download size={15} />} onClick={() => handleDownload(selectedRoll)}>
-                  Download image
-                </Button>
-                <Button variant="secondary" icon={<Trash2 size={15} />} onClick={() => handleDelete(selectedRoll.id)}>
-                  Delete Roll
-                </Button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-    </section>
   );
 }

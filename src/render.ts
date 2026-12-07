@@ -3,13 +3,13 @@ import type { FilterId, FrameId, LayoutId, LayoutSpec, StickerInstance } from ".
 
 export function getFontFamilyCSS(fontKey: string): string {
   switch (fontKey) {
-    case "Playfair": return "'Playfair Display', Georgia, serif";
-    case "Cormorant": return "'Cormorant Garamond', Georgia, serif";
-    case "Bebas": return "'Bebas Neue', sans-serif";
-    case "Outfit": return "'Outfit', sans-serif";
-    case "Syne": return "'Syne', sans-serif";
-    case "Mono": return "'JetBrains Mono', monospace";
-    default: return "Fraunces, Georgia, serif";
+    case "Playfair": return "'Playfair Display', 'Iowan Old Style', Georgia, serif";
+    case "Cormorant": return "'Cormorant Garamond', 'Palatino Linotype', Georgia, serif";
+    case "Bebas": return "'Bebas Neue', 'Arial Narrow', Impact, sans-serif";
+    case "Outfit": return "'Outfit', 'SF Pro Display', system-ui, -apple-system, sans-serif";
+    case "Syne": return "'Syne', 'Avenir Next', system-ui, sans-serif";
+    case "Mono": return "'JetBrains Mono', ui-monospace, 'SFMono-Regular', monospace";
+    default: return "'Iowan Old Style', Georgia, 'Times New Roman', serif";
   }
 }
 
@@ -179,6 +179,52 @@ export function getNoisePattern(ctx: CanvasRenderingContext2D): CanvasPattern | 
   return cachedNoisePattern;
 }
 
+function applyFilmTexture(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  options: { vignette?: number; grain?: number }
+) {
+  if (options.vignette && options.vignette > 0) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(x, y, width, height);
+    ctx.clip();
+
+    const cx = x + width / 2;
+    const cy = y + height / 2;
+    const rOuter = Math.sqrt((width / 2) ** 2 + (height / 2) ** 2);
+    const rInner = width * 0.25;
+
+    const grad = ctx.createRadialGradient(cx, cy, rInner, cx, cy, rOuter);
+    grad.addColorStop(0, "rgba(0,0,0,0)");
+    grad.addColorStop(1, `rgba(0,0,0,${0.85 * (options.vignette / 100)})`);
+
+    ctx.fillStyle = grad;
+    ctx.globalCompositeOperation = "multiply";
+    ctx.fillRect(x, y, width, height);
+    ctx.restore();
+  }
+
+  if (options.grain && options.grain > 0) {
+    const pattern = getNoisePattern(ctx);
+    if (pattern) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(x, y, width, height);
+      ctx.clip();
+
+      ctx.fillStyle = pattern;
+      ctx.globalAlpha = options.grain / 100;
+      ctx.globalCompositeOperation = "overlay";
+      ctx.fillRect(x, y, width, height);
+      ctx.restore();
+    }
+  }
+}
+
 export async function renderStripCanvas(options: {
   layout: LayoutId;
   frame: FrameId;
@@ -228,44 +274,7 @@ export async function renderStripCanvas(options: {
     const y = pad + row * (cellHeight + gap);
     ctx.drawImage(image, x, y, cellWidth, cellHeight);
 
-    // Vignette Effect
-    if (options.vignette && options.vignette > 0) {
-      ctx.save();
-      ctx.beginPath();
-      ctx.rect(x, y, cellWidth, cellHeight);
-      ctx.clip();
-      
-      const cx = x + cellWidth / 2;
-      const cy = y + cellHeight / 2;
-      const rOuter = Math.sqrt((cellWidth / 2) ** 2 + (cellHeight / 2) ** 2);
-      const rInner = cellWidth * 0.25;
-      
-      const grad = ctx.createRadialGradient(cx, cy, rInner, cx, cy, rOuter);
-      grad.addColorStop(0, "rgba(0,0,0,0)");
-      grad.addColorStop(1, `rgba(0,0,0,${0.85 * (options.vignette / 100)})`);
-      
-      ctx.fillStyle = grad;
-      ctx.globalCompositeOperation = "multiply";
-      ctx.fillRect(x, y, cellWidth, cellHeight);
-      ctx.restore();
-    }
-    
-    // Grain Effect
-    if (options.grain && options.grain > 0) {
-      const pattern = getNoisePattern(ctx);
-      if (pattern) {
-        ctx.save();
-        ctx.beginPath();
-        ctx.rect(x, y, cellWidth, cellHeight);
-        ctx.clip();
-        
-        ctx.fillStyle = pattern;
-        ctx.globalAlpha = options.grain / 100;
-        ctx.globalCompositeOperation = "overlay";
-        ctx.fillRect(x, y, cellWidth, cellHeight);
-        ctx.restore();
-      }
-    }
+    applyFilmTexture(ctx, x, y, cellWidth, cellHeight, options);
 
     ctx.strokeStyle = "rgba(20,20,20,0.22)";
     ctx.lineWidth = 2;
@@ -276,9 +285,9 @@ export async function renderStripCanvas(options: {
     const textY = height - captionHeight + 50;
     ctx.fillStyle = frame.ink;
     ctx.textAlign = "center";
-    ctx.font = `${Math.round(34 * options.textScale)}px ${getFontFamilyCSS(options.captionFont || "Fraunces")}`;
+    ctx.font = `${Math.round(34 * options.textScale)}px ${getFontFamilyCSS(options.captionFont || "Playfair")}`;
     ctx.fillText(options.caption.toUpperCase(), width / 2, textY, width - pad * 2);
-    ctx.font = `${Math.round(18 * options.textScale)}px JetBrains Mono, monospace`;
+    ctx.font = `${Math.round(18 * options.textScale)}px ${getFontFamilyCSS("Mono")}`;
     ctx.fillText(
       `${options.note} / ${layout.code} / ${getFilter(options.filter).label} / ${options.timestamp}`.toUpperCase(),
       width / 2,
@@ -321,10 +330,10 @@ export async function renderStripCanvas(options: {
         const fontSize = Math.round((sticker.fontSize || 22) * (width / 520) * stickerScale);
         const fontName =
           sticker.font === "var(--font-serif)"
-            ? "Fraunces, Georgia, serif"
+            ? getFontFamilyCSS("Playfair")
             : sticker.font === "var(--font-mono)"
-            ? "JetBrains Mono, monospace"
-            : "Inter, sans-serif";
+            ? getFontFamilyCSS("Mono")
+            : getFontFamilyCSS("Outfit");
         ctx.font = `bold ${fontSize}px ${fontName}`;
         ctx.fillText(sticker.value, 0, 0);
       }
@@ -376,44 +385,7 @@ export function renderPoseFrameCanvas(options: {
   const y = pad;
   ctx.drawImage(options.image, x, y, imageWidth, imageHeight);
 
-  // Vignette Effect
-  if (options.vignette && options.vignette > 0) {
-    ctx.save();
-    ctx.beginPath();
-    ctx.rect(x, y, imageWidth, imageHeight);
-    ctx.clip();
-    
-    const cx = x + imageWidth / 2;
-    const cy = y + imageHeight / 2;
-    const rOuter = Math.sqrt((imageWidth / 2) ** 2 + (imageHeight / 2) ** 2);
-    const rInner = imageWidth * 0.25;
-    
-    const grad = ctx.createRadialGradient(cx, cy, rInner, cx, cy, rOuter);
-    grad.addColorStop(0, "rgba(0,0,0,0)");
-    grad.addColorStop(1, `rgba(0,0,0,${0.85 * (options.vignette / 100)})`);
-    
-    ctx.fillStyle = grad;
-    ctx.globalCompositeOperation = "multiply";
-    ctx.fillRect(x, y, imageWidth, imageHeight);
-    ctx.restore();
-  }
-  
-  // Grain Effect
-  if (options.grain && options.grain > 0) {
-    const pattern = getNoisePattern(ctx);
-    if (pattern) {
-      ctx.save();
-      ctx.beginPath();
-      ctx.rect(x, y, imageWidth, imageHeight);
-      ctx.clip();
-      
-      ctx.fillStyle = pattern;
-      ctx.globalAlpha = options.grain / 100;
-      ctx.globalCompositeOperation = "overlay";
-      ctx.fillRect(x, y, imageWidth, imageHeight);
-      ctx.restore();
-    }
-  }
+  applyFilmTexture(ctx, x, y, imageWidth, imageHeight, options);
 
   ctx.strokeStyle = "rgba(20,20,20,0.22)";
   ctx.lineWidth = 2;
@@ -423,9 +395,9 @@ export function renderPoseFrameCanvas(options: {
     const textY = y + imageHeight + 48;
     ctx.fillStyle = frame.ink;
     ctx.textAlign = "center";
-    ctx.font = `${Math.round(28 * options.textScale)}px ${getFontFamilyCSS(options.captionFont || "Fraunces")}`;
+    ctx.font = `${Math.round(28 * options.textScale)}px ${getFontFamilyCSS(options.captionFont || "Playfair")}`;
     ctx.fillText(options.caption.toUpperCase(), width / 2, textY, width - pad * 2);
-    ctx.font = `${Math.round(14 * options.textScale)}px JetBrains Mono, monospace`;
+    ctx.font = `${Math.round(14 * options.textScale)}px ${getFontFamilyCSS("Mono")}`;
     ctx.fillText(
       `${options.note} / POSE ${String(options.index).padStart(2, "0")}-${String(options.total).padStart(2, "0")} / ${options.timestamp}`.toUpperCase(),
       width / 2,
@@ -457,12 +429,20 @@ export function drawPerforations(
   }
 }
 
-export function canvasToBlob(canvas: HTMLCanvasElement, type: string): Promise<Blob> {
+export function canvasToBlob(
+  canvas: HTMLCanvasElement,
+  type: string,
+  quality?: number
+): Promise<Blob> {
   return new Promise((resolve, reject) => {
-    canvas.toBlob((blob) => {
-      if (!blob) reject(new Error("Could not render export."));
-      else resolve(blob);
-    }, type);
+    canvas.toBlob(
+      (blob) => {
+        if (!blob) reject(new Error("Could not render export."));
+        else resolve(blob);
+      },
+      type,
+      quality
+    );
   });
 }
 
