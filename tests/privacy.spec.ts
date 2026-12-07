@@ -16,6 +16,12 @@ test("Privacy explains which photos persist and how to delete them", async ({ pa
 
 test("Share QR only uploads after the user confirms the destination", async ({ page }) => {
   let uploads = 0;
+  let externalFontRequests = 0;
+  page.on("request", (req) => {
+    if (/fonts\.(googleapis|gstatic)\.com/i.test(req.url())) {
+      externalFontRequests++;
+    }
+  });
   await page.route("https://tmpfiles.org/api/v1/upload", async (route) => {
     uploads++;
     await route.fulfill({ json: { status: "success", data: { url: "https://tmpfiles.org/123/roll.png" } } });
@@ -27,19 +33,21 @@ test("Share QR only uploads after the user confirms the destination", async ({ p
   await page.getByRole("button", { name: /develop strip/i }).click();
 
   const share = page.getByRole("button", { name: "Share QR" });
-  let disclosure = "";
-  page.once("dialog", async (dialog) => {
-    disclosure = dialog.message();
-    await dialog.dismiss();
-  });
   await share.click();
-  expect(disclosure).toContain("PNG to tmpfiles.org");
-  expect(disclosure).toContain("60 minutes");
+
+  const dialog = page.getByRole("alertdialog");
+  await expect(dialog).toBeVisible();
+  await expect(dialog).toContainText("PNG to tmpfiles.org");
+  await expect(dialog).toContainText("60 minutes");
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(dialog).not.toBeVisible();
   await expect(page.getByRole("region", { name: "Share QR" })).not.toBeVisible();
   expect(uploads).toBe(0);
 
-  page.once("dialog", (dialog) => dialog.accept());
   await share.click();
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole("button", { name: /upload & create qr/i }).click();
   await expect(page.getByRole("img", { name: "QR code for photo strip" })).toBeVisible();
   expect(uploads).toBe(1);
+  expect(externalFontRequests).toBe(0);
 });
