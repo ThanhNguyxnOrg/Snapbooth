@@ -100,7 +100,7 @@ export const STICKER_TEMPLATES = [
   { id: "mustache", label: "🥸 Mustache", viewBox: "0 0 24 24", path: "M16,19c-2.3,0-4.3-1-5.7-2.6C8.9,14.8,6.9,14,4.7,14H2v-1.5c2,0,4,.7,5.6,2c1.3,1,2.8,1.5,4.4,1.5s3.1-.5,4.4-1.5c1.6-1.3,3.6-2,5.6-2V14h-2.7c-2.2,0-4.2.8-5.6,2.4-1.4,1.6-3.4,2.6-5.7,2.6z" },
   { id: "speech", label: "💬 Bubble", viewBox: "0 0 24 24", path: "M20,2 H4 C2.9,2 2,2.9 2,4 V14 C2,15.1 2.9,16 4,16 H16 L22,22 V4 C22,2.9 21.1,2 20,2 Z" },
   { id: "arrow", label: "➡️ Arrow", viewBox: "0 0 24 24", path: "M12,2 L22,12 L17,12 L17,22 L7,22 L7,12 L2,12 Z" },
-  { id: "sparkles", label: "✨ Sparkles", viewBox: "0 0 30 30", path: "M10,3 L12,8 L17,10 L12,12 L10,17 L8,12 L3,10 L8,8 Z M22,12 L23,15 L26,16 L23,17 L22,20 L21,17 L18,16 L21,15 Z" }
+  { id: "sparkles", label: "Starburst", viewBox: "0 0 30 30", path: "M10,3 L12,8 L17,10 L12,12 L10,17 L8,12 L3,10 L8,8 Z M22,12 L23,15 L26,16 L23,17 L22,20 L21,17 L18,16 L21,15 Z" }
 ];
 
 export const REPO_URL = "https://github.com/ThanhNguyxnOrg/Snapbooth";

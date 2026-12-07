@@ -1075,7 +1075,7 @@ function Studio(props: StudioProps) {
               <Button variant={props.showGrid ? "primary" : "secondary"} icon={<Grid size={15} />} onClick={() => props.onShowGrid(!props.showGrid)}>
                 {props.showGrid ? "Grid On" : "Grid Off"}
               </Button>
-              <Button variant="secondary" icon={<Sparkles size={15} />} onClick={props.onDemoRoll} style={{ gridColumn: "span 2" }}>
+              <Button variant="secondary" icon={<Aperture size={15} />} onClick={props.onDemoRoll} style={{ gridColumn: "span 2" }}>
                 Demo roll
               </Button>
             </div>
@@ -1658,7 +1658,7 @@ function Develop({
               </Button>
               <div className="format-row">
                 <Button variant="secondary" icon={copiedImage ? <Check size={14} /> : <Copy size={14} />} onClick={() => void copyImage()} disabled={busy !== null}>
-                  {copiedImage ? "Copied" : "Copy PNG"}
+                  {copiedImage ? "Copied" : "Copy"}
                 </Button>
                 <Button variant="secondary" onClick={() => void exportImage("jpeg")} disabled={busy !== null}>
                   JPG
@@ -1701,6 +1701,7 @@ function Develop({
                 {STICKER_TEMPLATES.map((tpl) => (
                   <button
                     key={tpl.id}
+                    type="button"
                     onClick={() => addSvgSticker(tpl.id)}
                     style={{
                       height: "44px",
@@ -1723,17 +1724,19 @@ function Develop({
             </div>
 
             <div className="field">
-              <span className="field-head">Add Custom Text</span>
-              <div style={{ display: "flex", gap: "8px", marginBottom: "12px" }}>
+              <label htmlFor="custom-sticker-text" className="field-head">Add Custom Text</label>
+              <div className="custom-text-row">
                 <input
+                  id="custom-sticker-text"
                   type="text"
                   placeholder="Type text..."
                   value={customText}
                   onChange={(e) => setCustomText(e.target.value)}
                   onKeyDown={(e) => {
-                    if (e.key === "Enter") addTextSticker();
+                    if (e.key === "Enter" && !e.nativeEvent.isComposing && e.keyCode !== 229) {
+                      addTextSticker();
+                    }
                   }}
-                  style={{ flex: 1, minWidth: 0 }}
                 />
                 <Button variant="secondary" onClick={addTextSticker}>Add</Button>
               </div>
@@ -2117,8 +2120,14 @@ function ShareDialog({
   }
 
   return (
-    <div className="modal-backdrop" onClick={onClose}>
-      <section className="share-dialog" onClick={(event) => event.stopPropagation()} aria-label="Share QR">
+    <div className="modal-backdrop">
+      <button
+        type="button"
+        className="modal-scrim"
+        aria-label="Close share dialog"
+        onClick={onClose}
+      />
+      <section className="share-dialog" aria-label="Share QR">
         <div className="dialog-head">
           <span>Share roll</span>
           <button onClick={onClose} aria-label="Close">

@@ -39,14 +39,19 @@ export function ConfirmDialog({
   if (!open) return null;
 
   return (
-    <div className="modal-backdrop" role="presentation" onClick={onCancel}>
+    <div className="modal-backdrop">
+      <button
+        type="button"
+        className="modal-scrim"
+        aria-label="Close confirmation dialog"
+        onClick={onCancel}
+      />
       <div
         className="confirm-dialog"
         role="alertdialog"
         aria-modal="true"
         aria-labelledby="confirm-dialog-title"
         aria-describedby="confirm-dialog-desc"
-        onClick={(event) => event.stopPropagation()}
       >
         <div className="confirm-dialog-head">
           <p className="eyebrow">Confirmation</p>

@@ -136,9 +136,14 @@ export function GalleryView({
           role="dialog"
           aria-modal="true"
           aria-label="Developed strip preview"
-          onClick={() => setSelectedRoll(null)}
         >
-          <div className="gallery-lightbox" onClick={(e) => e.stopPropagation()}>
+          <button
+            type="button"
+            className="modal-scrim"
+            aria-label="Close developed strip preview"
+            onClick={() => setSelectedRoll(null)}
+          />
+          <div className="gallery-lightbox">
             <button
               type="button"
               className="btn btn-ghost gallery-lightbox-close"
