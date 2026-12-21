@@ -12,18 +12,18 @@
   },
   "dependencies": {
     "gif.js": "^0.2.0",
-    "lucide-react": "^1.90.0",
+    "lucide-react": "^1.94.0",
     "qrcode": "^1.5.4",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },
   "devDependencies": {
-    "@playwright/test": "^1.66.0",
+    "@playwright/test": "^1.66.1",
     "@types/qrcode": "^1.5.5",
-    "@types/react": "^19.3.3",
+    "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.1",
     "typescript": "^5.7.3",
-    "vite": "^8.4.2"
+    "vite": "^8.4.4"
   }
 }
